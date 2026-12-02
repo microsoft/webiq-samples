@@ -1,6 +1,6 @@
 # WebIQ Auto agent skills
 
-Version 1.3 — guidance update; skill instructions unchanged.
+Version 1.4 — added Auto base prompt; existing efficiency skill instructions unchanged.
 
 Short instruction skills for agents that use the **WebIQ Auto** search tool. A skill is a block of
 plain text that you add to your agent's instructions. It changes how the agent searches and when
@@ -8,9 +8,17 @@ it stops; it does not change Auto itself.
 
 | Skill | Choose it when | What to expect |
 |---|---|---|
+| [`auto-base-prompt`](auto-base-prompt/README.md) | A general research starting point balancing completeness and efficiency | Complete initial questions, evidence checks, and focused follow-ups; validate quality and cost in your setup |
 | [`webiq-auto-efficiency`](webiq-auto-efficiency/SKILL.md) | Opt-in for token-sensitive workloads after validation | Roughly 20–40% fewer agent tokens in our tested configurations; quality trade-offs can be larger on difficult requests |
 
-This is an optional trade-off, not a replacement default or a claim that the skill improves answer
+Each skill has its own installation and validation guidance. For `auto-base-prompt`, see its
+[README](auto-base-prompt/README.md); no benchmark results are claimed for that version.
+The installation, integration requirements, and evaluation results below apply only to
+`webiq-auto-efficiency`.
+
+## WebIQ Auto efficiency scope and limitations
+
+The efficiency skill is an optional trade-off, not a replacement default or a claim that it improves answer
 quality. If completeness matters more than token usage, retain your agent's existing research
 configuration without adding this skill.
 
@@ -25,7 +33,7 @@ deploy. Lower latency has not been established.
 Existing installations do not need a new instruction body for this guidance update. This
 README explains the scope and limitations; changing the instructions would create a new variant.
 
-## Install
+## Install webiq-auto-efficiency
 
 - **Agents that load skill folders** (for example, agents that read `SKILL.md` files): copy the
   skill folder into the agent's skills directory.
@@ -36,7 +44,7 @@ README explains the scope and limitations; changing the instructions would creat
 Use the body as written. It is the exact text we evaluated. Edits, translations or merges with
 other search guidance create a new variant that you should evaluate yourself.
 
-## Integration requirements
+## webiq-auto-efficiency integration requirements
 
 1. **The search tool must be WebIQ Auto.** The skill relies on Auto's behaviour: it plans its own
    retrieval from a natural-language request and returns extracted passages.
@@ -46,7 +54,7 @@ other search guidance create a new variant that you should evaluate yourself.
    requested count and length in your tool wrapper before they reach the model. Most of the token
    saving comes from this trimming.
 
-## Test in your setup
+## Test webiq-auto-efficiency in your setup
 
 We evaluated English, enterprise-like research requests using existing agent instructions, bounded
 search calls and response-size controls. This does not establish performance across every integration
