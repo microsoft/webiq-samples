@@ -1,6 +1,6 @@
 # Web IQ named scopes (.NET)
 
-Manage named scopes through the Customer Management API, then use an API- or UI-authored
+Manage named scopes through the Web IQ management API, then use an API- or UI-authored
 scope with the web endpoint. This self-contained console sample uses `HttpClient`
 and Azure Identity, with explicit account/profile selection and no automatic
 management retries or unscoped search fallback.
@@ -19,7 +19,7 @@ management retries or unscoped search fallback.
 Use Learn's [Create scopes guide](https://learn.microsoft.com/en-us/web-iq/guides/create-scopes)
 for portal authoring and workload authorization, and the
 [Scopes reference](https://learn.microsoft.com/en-us/web-iq/reference/scopes)
-for the Customer Management API. Runtime profile binding is described below.
+for the Web IQ management API. Runtime profile binding is described below.
 
 CustomerApiAccess is broader than scopes and is not a runtime profile binding.
 A runtime binding alone grants no management access. API-key search of a

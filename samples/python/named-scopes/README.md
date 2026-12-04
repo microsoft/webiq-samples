@@ -2,7 +2,7 @@
 
 Two independent scenarios for developers using named source filters with Web IQ:
 
-1. **Manage scopes through the Customer Management API:** discover authorized billing accounts,
+1. **Manage scopes through the Web IQ management API:** discover authorized billing accounts,
    list and read scopes, create a scope, replace its site lists, and delete it.
 2. **Consume a named scope through the web endpoint:** use the same search command
    whether someone created the scope through the API or through the portal's
@@ -296,4 +296,4 @@ and no automatic retries.
 
 See [Create scopes](https://learn.microsoft.com/en-us/web-iq/guides/create-scopes)
 and the [Scopes reference](https://learn.microsoft.com/en-us/web-iq/reference/scopes)
-for portal authoring and the Customer Management API.
+for portal authoring and the Web IQ management API.

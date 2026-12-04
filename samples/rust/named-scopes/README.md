@@ -1,7 +1,7 @@
 # Web IQ named scopes (Rust)
 
 A self-contained Rust CLI for two scenarios: create/manage named scopes through
-the Customer Management API, and call the web endpoint with a scope authored
+the Web IQ management API, and call the web endpoint with a scope authored
 through either the API or the Scopes UI. Uses `reqwest` with explicit account/profile
 selection, strong conditional writes, and no automatic Web IQ retries or unscoped
 fallback. API-key search is the default build; certificate authentication is opt-in.
@@ -21,7 +21,7 @@ fallback. API-key search is the default build; certificate authentication is opt
 Follow Learn's [Create scopes guide](https://learn.microsoft.com/en-us/web-iq/guides/create-scopes)
 for portal authoring and workload authorization, and the
 [Scopes reference](https://learn.microsoft.com/en-us/web-iq/reference/scopes)
-for the Customer Management API. Runtime profile binding is described below.
+for the Web IQ management API. Runtime profile binding is described below.
 
 Management grants are not runtime bindings; runtime bindings are not management
 grants. CustomerApiAccess is broader than scope management. API-key search with a
