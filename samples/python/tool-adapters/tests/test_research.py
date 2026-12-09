@@ -14,6 +14,7 @@ from webiq.adapters import ToolContractError, WebIQAccessRejected
 
 from webiq_tool_adapters.research import (
     MAX_PASSAGE_LENGTH,
+    MAX_RESULTS,
     ResearchError,
     Source,
     public_url,
@@ -329,14 +330,14 @@ def test_all_three_searches_can_contribute_their_full_source_budget():
         template = result["content"][0]["content"][0]
         result["content"][0]["content"] = [
             {**template, "source": f"https://example.com/{tool_use_id}/{index}"}
-            for index in range(3)
+            for index in range(7)
         ]
         return result
 
-    last_url = "https://example.com/call-3/2"
+    last_url = "https://example.com/call-3/6"
     run, _, _ = run_script([
         response([tool_call("call-1"), tool_call("call-2"), tool_call("call-3")], "tool_use"),
-        response([text_block(citations=[citation(8, last_url)])]),
+        response([text_block(citations=[citation(20, last_url)])]),
     ], execute=execute)
     assert last_url in asyncio.run(run())
 
@@ -682,7 +683,7 @@ def test_unusable_evidence_is_not_treated_as_success(change):
     elif change == "bad-source":
         result["content"][0]["source"] = "file:///private"
     elif change == "too-many":
-        result["content"] *= 4
+        result["content"] *= MAX_RESULTS + 1
     else:
         result["is_error"] = True
     with pytest.raises(ResearchError):

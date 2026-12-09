@@ -88,7 +88,7 @@ client, binding, loop, and citation renderer, not just an API-key change.
 
 ## Limits and failure handling
 
-- At most **3 searches**, each returning at most **3 sources** and **1,200 passage
+- At most **3 searches**, each returning at most **7 sources** and **3,000 passage
   characters per source**. No earlier search can consume a global evidence cap
   and starve later results; all successful searches' evidence is retained for this question.
 - At most **5 model requests**, each allowing 1,200 output tokens, within a

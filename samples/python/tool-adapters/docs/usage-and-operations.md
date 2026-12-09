@@ -51,8 +51,8 @@ from webiq.types import ContentFormat, SafeSearch
 search = partial(
     web.web.search,
     content_format=ContentFormat.passage,
-    max_results=3,
-    max_length=1200,
+    max_results=7,
+    max_length=3000,
     safe_search=SafeSearch.strict,
     language="en",
     region="US",
@@ -114,7 +114,7 @@ a tool turn, they are preserved in memory for the next model request.
 | Limit | Behavior |
 | --- | --- |
 | Question and generated query | 1-1,000 characters; invalid tool calls stop before search. |
-| Web IQ retrieval | At most 3 searches per question, executed sequentially, with at most 3 sources and 1,200 passage characters per source per search. Invalid or oversized native evidence is rejected. |
+| Web IQ retrieval | At most 3 searches per question, executed sequentially, with at most 7 sources and 3,000 passage characters per source per search. Invalid or oversized native evidence is rejected. |
 | Model requests | At most 5: up to 3 tool turns, an answer, and one optional copied-text rewrite. Each allows at most 1,200 output tokens. |
 | Timeouts | Web IQ: 30 seconds with a 10-second HTTP connect timeout. Claude: 60 seconds. Overall model/retrieval loop: 240 seconds. |
 | Retries | HTTP retries disabled for both SDKs; a 429 stops further retrieval rather than retrying before server guidance permits. One additional billable model call is allowed only to rewrite an over-limit draft, with tools disabled. |

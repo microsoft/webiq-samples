@@ -10,7 +10,7 @@ import pytest
 from webiq import RetryPolicy, WebIQAsyncClient
 from webiq.types import ContentFormat
 
-from webiq_tool_adapters.research import read_sources
+from webiq_tool_adapters.research import MAX_PASSAGE_LENGTH, MAX_RESULTS, read_sources
 
 
 def test_native_adapter_contract():
@@ -20,8 +20,9 @@ def test_native_adapter_contract():
     def handle(request):
         requests.append(json.loads(request.content))
         return httpx.Response(200, json={"webResults": [
-            {"url": "https://example.com/synthetic", "title": "Synthetic source",
-             "content": "Synthetic evidence; not retrieved from a website."},
+            {"url": f"https://example.com/synthetic/{index}", "title": "Synthetic source",
+             "content": "x" * 3000}
+            for index in range(7)
         ]})
 
     async def run():
@@ -33,13 +34,19 @@ def test_native_adapter_contract():
             WebIQAsyncClient(api_key="synthetic-key", http_client=http, retry=RetryPolicy(max_retries=0)) as web,
         ):
             definition, execute = adapters.claude_tool(
-                partial(web.web.search, content_format=ContentFormat.passage, max_results=3, max_length=1200),
+                partial(
+                    web.web.search, content_format=ContentFormat.passage,
+                    max_results=MAX_RESULTS, max_length=MAX_PASSAGE_LENGTH,
+                ),
                 name="search_web", description="Search synthetic evidence",
             )
             assert set(definition["input_schema"]["properties"]) == {"query"}
             first = await execute({"query": "synthetic"}, tool_use_id="call-1")
             second = await execute({"query": "synthetic"}, tool_use_id="call-2")
-            assert read_sources(first)[0].url == "https://example.com/synthetic"
+            sources = read_sources(first)
+            assert len(sources) == 7
+            assert sources[0].url == "https://example.com/synthetic/0"
+            assert all(len(source.passages[0]) == 3000 for source in sources)
             merged = adapters.merge_claude_tool_results([first, second])
             assert [block["tool_use_id"] for block in merged["content"][:2]] == ["call-1", "call-2"]
             unavailable = {
@@ -55,7 +62,7 @@ def test_native_adapter_contract():
 
     asyncio.run(run())
     assert all(request["contentFormat"] == "passage" for request in requests)
-    assert all(request["maxResults"] == 3 and request["maxLength"] == 1200 for request in requests)
+    assert all(request["maxResults"] == 7 and request["maxLength"] == 3000 for request in requests)
 
 
 @pytest.mark.parametrize("status", [429, 503])
@@ -73,7 +80,10 @@ def test_native_adapter_exposes_content_free_http_status_for_failure_handling(st
             WebIQAsyncClient(api_key="synthetic-key", http_client=http, retry=RetryPolicy(max_retries=0)) as web,
         ):
             _, execute = adapters.claude_tool(
-                partial(web.web.search, content_format=ContentFormat.passage, max_results=3, max_length=1200),
+                partial(
+                    web.web.search, content_format=ContentFormat.passage,
+                    max_results=MAX_RESULTS, max_length=MAX_PASSAGE_LENGTH,
+                ),
                 name="search_web", description="Search synthetic evidence",
             )
             with pytest.raises(adapters.ToolContractError) as error:

@@ -15,8 +15,8 @@ from anthropic.types import Message, MessageParam, ToolParam
 from pydantic import ValidationError
 
 MAX_SEARCHES = 3
-MAX_RESULTS = 3
-MAX_PASSAGE_LENGTH = 1200
+MAX_RESULTS = 7
+MAX_PASSAGE_LENGTH = 3000
 MAX_OUTPUT_TOKENS = 1200
 
 SYSTEM = """You help a person find and navigate to public web sources.
