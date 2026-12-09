@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "webiq-tool-adapters-sample"
+version = "0.1.0"
+description = "Connect Web IQ SDK retrieval to model-native tools with webiq-adapters."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=0.84,<1",
+    "httpx>=0.28,<1",
+    "pydantic>=2.6,<3",
+    "webiq-adapters==0.1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+
+[project.scripts]
+webiq-tool-adapters = "webiq_tool_adapters.cli:entrypoint"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
