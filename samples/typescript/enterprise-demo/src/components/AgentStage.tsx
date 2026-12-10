@@ -1,0 +1,381 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
+import { Check, Clock, LoaderCircle, RotateCw, Zap } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { ENDPOINTS, type Scenario, type Source, type Step, type Variant } from '../data/types';
+import { useI18n } from '../i18n';
+import { fmtMs, fmtUSD } from '../lib/cost';
+import { fmtDate, fmtTime } from '../lib/format';
+import type { Settings } from '../lib/settings';
+import { answerTypingMs, metricsAt, progress, type Timeline, type TimedCall, type TimedStep } from '../lib/timeline';
+import { Artifact } from './Artifact';
+import { WebIQMark } from './Brand';
+import { EndpointBadge, SourceKindIcon } from './Icon';
+import { Rich, typedPrefix, type CiteHandler } from './Rich';
+
+interface Props {
+  scenario: Scenario;
+  variant: Variant;
+  tl: Timeline;
+  elapsed: number;
+  playing: boolean;
+  settings: Settings;
+  onCite: CiteHandler;
+  onSource: (id: string) => void;
+}
+
+const sourceMap = (s: Scenario) => new Map(s.sources.map((x) => [x.id, x]));
+
+export function AgentStage({ scenario: s, variant: v, tl, elapsed, playing, settings, onCite, onSource }: Props) {
+  const { t, tl: tr, lang } = useI18n();
+  const listRef = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const visible = tl.steps.filter((ts) => elapsed >= ts.start);
+  const idle = !playing && elapsed === 0;
+  const m = metricsAt(tl, s.sources, elapsed);
+  const sources = sourceMap(s);
+
+  // Keep the conversation pinned to the agent unless the user scrolls up to review it.
+  useEffect(() => {
+    stick.current = true;
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [s.id, v]);
+  useEffect(() => {
+    const el = listRef.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [elapsed]);
+
+  return (
+    <section className={`stage v-${v}`} aria-label={t('agentRun')}>
+      <header className="panel-head">
+        <div className="ph-title">
+          <WebIQMark size={18} />
+          <h2>{t('agentRun')}</h2>
+          <span className="ph-task">{tr(s.variants[v].label)}</span>
+        </div>
+        <div className="ph-meta">
+          {s.endpoints.map((e) => <EndpointBadge key={e} endpoint={e} small />)}
+        </div>
+      </header>
+      <div className="stage-body">
+        <div
+          className="conversation"
+          ref={listRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+          }}
+        >
+          {idle ? (
+            <IdleState scenario={s} variant={v} />
+          ) : (
+            visible.map((ts) => (
+              <StepView key={ts.step.id} ts={ts} tl={tl} scenario={s} variant={v} sources={sources} elapsed={elapsed} onCite={onCite} onSource={onSource} />
+            ))
+          )}
+        </div>
+        <aside className="stage-aside" aria-label={t('metrics')}>
+          <h3>{t('metrics')}</h3>
+          <dl className="live-metrics">
+              <div>
+                <dt>{t('mCalls')}</dt>
+                <dd>
+                  {m.calls}
+                  {m.inflight > 0 && (
+                    <small>
+                      {' '}
+                      +{m.inflight} {t('mInflight')}
+                    </small>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>{t('mSources')}</dt>
+                <dd>{m.sources}</dd>
+              </div>
+              <div>
+                <dt>{t('mDated')}</dt>
+                <dd className={m.sources > 0 ? 'good' : undefined}>
+                  {m.dated}
+                  <small>/{m.sources}</small>
+                </dd>
+              </div>
+              <div>
+                <dt>{t('mPassages')}</dt>
+                <dd className={m.sources > 0 ? 'good' : undefined}>
+                  {m.passages}
+                  <small>/{m.sources}</small>
+                </dd>
+              </div>
+              <div>
+                <dt>{t('mApiMs')}</dt>
+                <dd>{fmtMs(m.apiMs, lang)}</dd>
+              </div>
+              {settings.showCosts && (
+                <div>
+                  <dt>{t('mCost')}</dt>
+                  <dd>{fmtUSD(m.cost, lang)}</dd>
+                </div>
+              )}
+            </dl>
+          {m.calls > 0 && (
+            <div className="ep-tally">
+              <h4>{t('mEndpoints')}</h4>
+              <ul>
+                {ENDPOINTS.filter((e) => m.byEndpoint[e]).map((e) => (
+                  <li key={e}>
+                    <EndpointBadge endpoint={e} small />
+                    <span className="ep-n">×{m.byEndpoint[e]}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="receives webiq">
+            <h4>{t('appReceives')}</h4>
+            <p>{t('receivesWebIQ')}</p>
+          </div>
+          {settings.showDisclaimer && <p className="fictitious" title={t('fictitiousNote')}>{t('fictitious')}</p>}
+        </aside>
+      </div>
+    </section>
+  );
+}
+
+function IdleState({ scenario: s, variant: v }: { scenario: Scenario; variant: Variant }) {
+  const { t, tl } = useI18n();
+  const first = s.variants[v].steps.find((st): st is Extract<Step, { kind: 'user' }> => st.kind === 'user');
+  return (
+    <div className="idle">
+      <p className="idle-hint">{t('idleHint')}</p>
+      <dl className="idle-dl">
+        <div>
+          <dt>{t('theNeed')}</dt>
+          <dd className="idle-need">{tl(s.need)}</dd>
+        </div>
+        {first && (
+          <div>
+            <dt>{t('theQuestion')}</dt>
+            <dd>
+              <div className="bubble user idle-preview">
+                <Rich text={tl(first.text)} />
+              </div>
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>{t('keyPoints')}</dt>
+          <dd>
+            <ul className="idle-points">
+              {s.takeaways.map((x, i) => (
+                <li key={i}>{tl(x)}</li>
+              ))}
+            </ul>
+          </dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+interface StepProps {
+  ts: TimedStep;
+  tl: Timeline;
+  scenario: Scenario;
+  variant: Variant;
+  sources: Map<string, Source>;
+  elapsed: number;
+  onCite: CiteHandler;
+  onSource: (id: string) => void;
+}
+
+function AgentAvatar({ variant }: { variant: Variant }) {
+  return <span className={`avatar ${variant}`}><WebIQMark size={30} /></span>;
+}
+
+function StepView({ ts, tl: timeline, scenario: s, variant: v, sources, elapsed, onCite, onSource }: StepProps) {
+  const { t, tl } = useI18n();
+  const st = ts.step;
+  const p = progress(ts.start, ts.end, elapsed);
+  const done = elapsed >= ts.end;
+  const common = { 'data-step': st.id, className: `step step-${st.kind}${elapsed - ts.start < 260 ? ' entering' : ''}` };
+  const agentName = t('agentWebIQ');
+
+  switch (st.kind) {
+    case 'user': {
+      const text = tl(st.text);
+      return (
+        <div {...common}>
+          <div className="bubble user">
+            <Rich text={typedPrefix(text, text.length * Math.min(1, p * 1.6))} />
+          </div>
+        </div>
+      );
+    }
+
+    case 'plan':
+    case 'reason': {
+      const text = tl(st.text);
+      return (
+        <div {...common}>
+          <div className="msg">
+            <AgentAvatar variant={v} />
+            <div className="msg-body">
+              <span className="msg-name">
+                {agentName}
+                <span className="msg-kind">{t(st.kind === 'plan' ? 'plan' : 'reasoning')}</span>
+              </span>
+              <div className="bubble agent">
+                <Rich text={typedPrefix(text, text.length * p)} caret={!done} />
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    case 'calls': {
+      const mine = timeline.calls.filter((c) => c.stepId === st.id);
+      const primary = mine.filter((c) => !c.call.retryOf).length;
+      return (
+        <div {...common}>
+          <p className="calls-head">
+            <Zap size={14} aria-hidden="true" />
+            {primary > 1 ? `${primary} ${t('parallelCalls')}` : `1 ${t('oneCall')}`}
+          </p>
+          <div className="calls-grid">
+            {mine.map((tc) => (
+              <CallCard key={tc.call.id} tc={tc} sources={sources} elapsed={elapsed} onSource={onSource} />
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    case 'answer': {
+      const text = tl(st.text);
+      const typing = answerTypingMs(st.text);
+      const tp = progress(ts.start, ts.start + typing, elapsed);
+      const typed = tp >= 1;
+      return (
+        <div {...common}>
+          <div className="msg answer">
+            <AgentAvatar variant={v} />
+            <div className="msg-body">
+              <span className="msg-name">
+                {agentName}
+                <span className="msg-kind">{t('answer')}</span>
+              </span>
+              <div className="bubble agent answer-bubble">
+                <Rich text={typedPrefix(text, text.length * tp)} onCite={onCite} caret={!typed} />
+              </div>
+              {typed && st.flags && st.flags.length > 0 && (
+                <ul className="answer-flags">
+                  {st.flags.map((f, i) => (
+                    <li key={i} className="aflag">
+                      <Check size={12} aria-hidden="true" />
+                      {tl(f)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {typed && st.artifact && <Artifact artifact={st.artifact} sources={s.sources} onCite={onCite} />}
+            </div>
+          </div>
+        </div>
+      );
+    }
+  }
+}
+
+/** Request parameters as "key: value" chips, using the API's actual field names. */
+function paramChips(request: Record<string, unknown>): [string, string][] {
+  return Object.entries(request)
+    .filter(([k]) => k !== 'query' && k !== 'url')
+    .map(([k, val]) => [k, Array.isArray(val) ? val.join(', ') : String(val)]);
+}
+
+function CallCard({ tc, sources, elapsed, onSource }: { tc: TimedCall; sources: Map<string, Source>; elapsed: number; onSource: (id: string) => void }) {
+  const { t, tl, lang } = useI18n();
+  const c = tc.call;
+  const started = elapsed >= tc.start;
+  const finished = elapsed >= tc.end;
+  const results = c.results.map((id) => sources.get(id)).filter((x): x is Source => !!x);
+  const target = typeof c.request.query === 'string' ? c.request.query : typeof c.request.url === 'string' ? c.request.url : '';
+  const is202 = c.status === 202;
+
+  return (
+    <div className={`call-card${finished ? ' done' : ''}${started ? '' : ' queued'}${is202 && finished ? ' pending' : ''}`}>
+      <div className="call-head">
+        <EndpointBadge endpoint={c.endpoint} />
+        <span className="call-label">{tl(c.label)}</span>
+        {c.retryOf && <span className="chip">{t('retry')}</span>}
+        <span className="call-status">
+          {!started ? (
+            <>
+              <Clock size={12} aria-hidden="true" /> {t('queued')}
+            </>
+          ) : !finished ? (
+            <>
+              <LoaderCircle size={12} className="spin" aria-hidden="true" /> {t('calling')}
+            </>
+          ) : is202 ? (
+            <span className="http s202">202 · retryAfter {c.retryAfter}</span>
+          ) : (
+            <span className="http s200">200 · {fmtMs(c.latencyMs, lang)}</span>
+          )}
+        </span>
+      </div>
+      {target && (
+        <code className="call-target" title={target}>
+          {target}
+        </code>
+      )}
+      <div className="call-params">
+        {paramChips(c.request).map(([k, val]) => (
+          <span key={k} className="param">
+            {k}: <b>{val}</b>
+          </span>
+        ))}
+      </div>
+      {finished && is202 && (
+        <p className="call-note">
+          <RotateCw size={12} aria-hidden="true" /> {t('notReady')} {c.retryAfter}
+        </p>
+      )}
+      {finished && !is202 && results.length > 0 && (
+        <ul className="call-results">
+          {results.map((x) => (
+            <li key={x.id}>
+              <button type="button" className="call-result" onClick={() => onSource(x.id)}>
+                <SourceKindIcon kind={x.kind} size={13} />
+                <span className="cr-text">
+                  <span className="cr-title" lang={x.language}>
+                    {x.title}
+                  </span>
+                  <span className="cr-meta">
+                    {x.publisher} · {fmtDate(x.date, lang)}
+                    {x.crawledAt && (
+                      <>
+                        {' · '}
+                        <span className="cr-live">
+                          {t('readLive')} {fmtTime(x.crawledAt)}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {finished && !is202 && c.returned !== undefined && c.returned > results.length && (
+        <p className="call-more">
+          {c.returned} {t('resultsN')} · {t('showingN')} {results.length}
+        </p>
+      )}
+    </div>
+  );
+}

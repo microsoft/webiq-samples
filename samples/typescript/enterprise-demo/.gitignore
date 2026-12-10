@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.local
+.DS_Store
+# Web IQ key: local only, never commit it.
+.env
+.env.*
+!.env.example
+# Variables and secrets created by Azure CLI/Bicep.
+.azure/
+*.bicepparam
+# Internal customer research: NEVER commit it.
+privado/
+.copilot-azure/
+# Branding added for private presentations must not enter the public sample.
+/public/logos/*
+!/public/logos/README.md
