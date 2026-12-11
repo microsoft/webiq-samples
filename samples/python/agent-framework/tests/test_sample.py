@@ -11,7 +11,7 @@ from importlib.util import find_spec
 import httpx
 import pytest
 from agent_framework.exceptions import ChatClientException
-from agent_framework.openai import OpenAIChatClient
+from agent_framework.foundry import FoundryChatClient
 from azure.core.credentials import AccessToken
 from openai import APIStatusError
 from webiq import WebIQAsyncClient
@@ -21,10 +21,8 @@ from webiq_agent_sample import app
 
 def configured_environment():
     return {
-        "AZURE_OPENAI_ENDPOINT": "https://sample.openai.azure.com",
-        "AZURE_OPENAI_MODEL": "sample-deployment",
-        "AZURE_OPENAI_AUTH": "api-key",
-        "AZURE_OPENAI_API_KEY": "synthetic-model-key",
+        "FOUNDRY_PROJECT_ENDPOINT": "https://sample.services.ai.azure.com/api/projects/sample-project",
+        "FOUNDRY_MODEL": "sample-deployment",
         "WEBIQ_AUTH": "api-key",
         "WEBIQ_API_KEY": "synthetic-webiq-key",
         "WEBIQ_TENANT_ID": "sample-tenant",
@@ -67,10 +65,9 @@ def test_default_cli_never_loads_dotenv_or_enters_live_mode(monkeypatch, capsys)
     assert "Offline mode" in captured.err
 
 
-@pytest.mark.parametrize("azure_auth", ["api-key", "entra"])
 @pytest.mark.parametrize("webiq_auth", ["api-key", "entra"])
 @pytest.mark.parametrize("fail_run", [False, True])
-async def test_live_auth_is_separate_and_owned_resources_close(monkeypatch, azure_auth, webiq_auth, fail_run):
+async def test_live_auth_is_separate_and_owned_resources_close(monkeypatch, webiq_auth, fail_run):
     active = set()
     created = {}
     closed = []
@@ -87,7 +84,7 @@ async def test_live_auth_is_separate_and_owned_resources_close(monkeypatch, azur
             closed.append(name)
 
     monkeypatch.setattr(app, "WebIQAsyncClient", lambda **kwargs: resource("webiq", **kwargs))
-    monkeypatch.setattr(app, "OpenAIChatClient", lambda **kwargs: resource("model", **kwargs))
+    monkeypatch.setattr(app, "FoundryChatClient", lambda **kwargs: resource("model", **kwargs))
     monkeypatch.setattr(app, "AzureCliCredential", lambda: resource("azure-credential"))
     monkeypatch.setattr(app, "CertificateCredential", lambda **kwargs: resource("webiq-credential", **kwargs))
 
@@ -101,7 +98,7 @@ async def test_live_auth_is_separate_and_owned_resources_close(monkeypatch, azur
         return "Synthetic answer"
 
     monkeypatch.setattr(app, "_run_agent", answer)
-    env = {**configured_environment(), "AZURE_OPENAI_AUTH": azure_auth, "WEBIQ_AUTH": webiq_auth}
+    env = {**configured_environment(), "WEBIQ_AUTH": webiq_auth}
     if fail_run:
         with pytest.raises(ChatClientException):
             await app.run_live("A live-mode test question", env)
@@ -112,14 +109,10 @@ async def test_live_auth_is_separate_and_owned_resources_close(monkeypatch, azur
     assert closed[:2] == ["model", "webiq"]
     model_options = created["model"][1]
     webiq_options = created["webiq"][1]
-    assert model_options["azure_endpoint"] == env["AZURE_OPENAI_ENDPOINT"]
-    assert model_options["model"] == env["AZURE_OPENAI_MODEL"]
-    if azure_auth == "entra":
-        assert model_options["credential"] is created["azure-credential"][0]
-        assert model_options["api_key"] is None
-    else:
-        assert model_options["credential"] is None
-        assert model_options["api_key"] == "synthetic-model-key"
+    assert model_options["project_endpoint"] == env["FOUNDRY_PROJECT_ENDPOINT"]
+    assert model_options["model"] == env["FOUNDRY_MODEL"]
+    assert model_options["credential"] is created["azure-credential"][0]
+    assert "api_key" not in model_options
     if webiq_auth == "entra":
         assert webiq_options["credential"] is created["webiq-credential"][0]
         assert webiq_options["api_key"] is None
@@ -135,15 +128,20 @@ async def test_live_auth_is_separate_and_owned_resources_close(monkeypatch, azur
         assert webiq_options["app_id"] is None
 
 
-async def test_live_provider_is_explicitly_azure_despite_ambient_openai_configuration(monkeypatch):
+async def test_live_provider_is_explicitly_foundry_despite_ambient_model_configuration(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "unrelated-synthetic-key")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://unrelated.example/v1")
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://unrelated.openai.azure.com")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "unrelated-synthetic-key")
+    monkeypatch.setenv("AZURE_OPENAI_AUTH", "unknown")
     clients = []
 
     async def answer(chat_client, webiq, prompt):
-        assert isinstance(chat_client, OpenAIChatClient)
+        assert isinstance(chat_client, FoundryChatClient)
         assert isinstance(webiq, WebIQAsyncClient)
-        assert str(chat_client.client.base_url) == "https://sample.openai.azure.com/openai/v1/"
+        assert str(chat_client.client.base_url) == (
+            "https://sample.services.ai.azure.com/api/projects/sample-project/openai/v1/"
+        )
         assert chat_client.model == "sample-deployment"
         clients.extend([chat_client, webiq])
         return "No model or service request was sent."
@@ -157,10 +155,8 @@ async def test_live_provider_is_explicitly_azure_despite_ambient_openai_configur
 @pytest.mark.parametrize(
     "overrides,missing",
     [
-        ({"AZURE_OPENAI_MODEL": ""}, "AZURE_OPENAI_MODEL"),
-        ({"AZURE_OPENAI_BASE_URL": "https://stale.example/openai/v1"}, "AZURE_OPENAI_BASE_URL"),
-        ({"AZURE_OPENAI_AUTH": "unknown"}, "AZURE_OPENAI_AUTH"),
-        ({"AZURE_OPENAI_API_KEY": ""}, "AZURE_OPENAI_API_KEY"),
+        ({"FOUNDRY_MODEL": ""}, "FOUNDRY_MODEL"),
+        ({"FOUNDRY_PROJECT_ENDPOINT": ""}, "FOUNDRY_PROJECT_ENDPOINT"),
         ({"WEBIQ_AUTH": "unknown"}, "WEBIQ_AUTH"),
         ({"WEBIQ_API_KEY": ""}, "WEBIQ_API_KEY"),
         ({"WEBIQ_AUTH": "entra", "WEBIQ_CLIENT_ID": ""}, "WEBIQ_CLIENT_ID"),
@@ -171,7 +167,7 @@ async def test_required_configuration_is_checked_before_agent_execution(monkeypa
     def fail(*args, **kwargs):
         pytest.fail("An agent was constructed before configuration validation finished.")
 
-    monkeypatch.setattr(app, "OpenAIChatClient", fail)
+    monkeypatch.setattr(app, "FoundryChatClient", fail)
     with pytest.raises(app.ConfigurationError, match=missing):
         await app.run_live("Test missing configuration", {**configured_environment(), **overrides})
 
@@ -179,20 +175,21 @@ async def test_required_configuration_is_checked_before_agent_execution(monkeypa
 @pytest.mark.parametrize(
     "endpoint",
     [
-        "http://sample.openai.azure.com",
+        "http://sample.services.ai.azure.com/api/projects/sample-project",
         "https://sample.openai.azure.com/openai/v1",
-        "https://user:synthetic-secret@sample.openai.azure.com",
-        "https://sample.openai.azure.com?secret=synthetic-secret",
-        "https://sample.openai.azure.com:not-a-port",
+        "https://sample.services.ai.azure.com",
+        "https://user:synthetic-secret@sample.services.ai.azure.com/api/projects/sample-project",
+        "https://sample.services.ai.azure.com/api/projects/sample-project?secret=synthetic-secret",
+        "https://sample.services.ai.azure.com:not-a-port/api/projects/sample-project",
         "https://[",
     ],
 )
 async def test_invalid_endpoint_is_rejected_without_echoing_its_contents(endpoint):
     with pytest.raises(app.ConfigurationError) as caught:
         await app.run_live(
-            "Test invalid configuration", {**configured_environment(), "AZURE_OPENAI_ENDPOINT": endpoint}
+            "Test invalid configuration", {**configured_environment(), "FOUNDRY_PROJECT_ENDPOINT": endpoint}
         )
-    assert "AZURE_OPENAI_ENDPOINT" in str(caught.value)
+    assert "FOUNDRY_PROJECT_ENDPOINT" in str(caught.value)
     assert "synthetic-secret" not in str(caught.value)
 
 
@@ -245,11 +242,8 @@ def test_cli_exposes_wrapped_http_failure_without_raw_messages(monkeypatch, caps
     assert not captured.out
 
 
-@pytest.mark.parametrize("azure_auth", ["api-key", "entra"])
 @pytest.mark.parametrize("followup_status", [None, 429])
-async def test_real_azure_provider_and_native_tool_complete_a_mocked_round_trip(
-    monkeypatch, azure_auth, followup_status, capsys
-):
+async def test_real_foundry_provider_and_native_tool_complete_a_mocked_round_trip(monkeypatch, followup_status, capsys):
     seen = []
     model_calls = 0
     webiq_calls = 0
@@ -290,20 +284,25 @@ async def test_real_azure_provider_and_native_tool_complete_a_mocked_round_trip(
                     "results": [
                         {
                             "evidence": {"type": "text", "content": "Mocked Web IQ evidence."},
-                            "citations": [{"url": "https://example.com/source", "title": "Mocked source"}],
+                            "citations": [
+                                {
+                                    "url": "https://example.com/source",
+                                    "title": "UI_ONLY_CITATION_TITLE",
+                                    "siteIcon": "https://example.com/ui-only-icon.png",
+                                }
+                            ],
                         }
                     ]
                 },
             )
-        if request.url.host != "sample.openai.azure.com" or not request.url.path.endswith("/responses"):
+        if request.url.host != "sample.services.ai.azure.com" or not request.url.path.endswith("/responses"):
             pytest.fail("Unexpected mocked route; no live calls are permitted.")
         model_calls += 1
         assert json.loads(request.content)["model"] == "sample-deployment"
-        if azure_auth == "entra":
-            assert request.headers["authorization"] == "Bearer synthetic-entra-token"
-            assert "api-key" not in request.headers
-        else:
-            assert request.headers["api-key"] == "synthetic-model-key"
+        assert request.headers["authorization"] == "Bearer synthetic-entra-token"
+        assert "api-key" not in request.headers
+        assert b"UI_ONLY_CITATION_TITLE" not in request.content
+        assert b"ui-only-icon.png" not in request.content
         if model_calls == 1:
             output = [
                 {
@@ -317,6 +316,7 @@ async def test_real_azure_provider_and_native_tool_complete_a_mocked_round_trip(
             ]
         elif model_calls == 2 and followup_status is not None:
             assert b"Mocked Web IQ evidence." in request.content
+            assert b"https://example.com/source" in request.content
             output = [
                 {
                     "type": "function_call",
@@ -335,6 +335,7 @@ async def test_real_azure_provider_and_native_tool_complete_a_mocked_round_trip(
                 assert b"unsafe-service-diagnostics" not in request.content
             else:
                 assert b"Mocked Web IQ evidence." in request.content
+                assert b"https://example.com/source" in request.content
             output = [
                 {
                     "type": "message",
@@ -392,7 +393,7 @@ async def test_real_azure_provider_and_native_tool_complete_a_mocked_round_trip(
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", transport_response)
     if find_spec("httpx2") is not None:
         monkeypatch.setattr(import_module("httpx2").AsyncHTTPTransport, "handle_async_request", transport_response)
-    assert await app.run_live("Synthetic question", {**configured_environment(), "AZURE_OPENAI_AUTH": azure_auth}) == (
+    assert await app.run_live("Synthetic question", configured_environment()) == (
         "Mocked answer [source](https://example.com/source)." + (" Coverage incomplete." if followup_status else "")
     )
     assert len(seen) == (5 if followup_status else 3)
@@ -400,12 +401,9 @@ async def test_real_azure_provider_and_native_tool_complete_a_mocked_round_trip(
     assert webiq_calls == (2 if followup_status else 1)
     if followup_status:
         assert "Coverage may be incomplete" in capsys.readouterr().err
-    if azure_auth == "entra":
-        assert requested_scopes
-        assert all(scopes == ("https://cognitiveservices.azure.com/.default",) for scopes in requested_scopes)
-        assert credential.closed
-    else:
-        assert not requested_scopes
+    assert requested_scopes
+    assert all(scopes == ("https://ai.azure.com/.default",) for scopes in requested_scopes)
+    assert credential.closed
 
 
 def test_opt_in_diagnostics_preserves_validation_reason_but_redacts_credentials(monkeypatch, capsys):
@@ -462,7 +460,7 @@ def test_cli_reports_missing_configuration_and_returns_nonzero(monkeypatch, caps
     monkeypatch.setattr(app, "run_live", missing_configuration)
     assert app.main(["--live"]) == 2
     captured = capsys.readouterr()
-    assert "AZURE_OPENAI_ENDPOINT" in captured.err
+    assert "FOUNDRY_PROJECT_ENDPOINT" in captured.err
     assert not captured.out
 
 

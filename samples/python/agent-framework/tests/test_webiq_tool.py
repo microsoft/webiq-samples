@@ -8,6 +8,7 @@ import json
 
 import httpx
 import pytest
+from agent_framework import Content
 from azure.core.credentials import AccessToken
 from azure.identity import CredentialUnavailableError
 from webiq import RetryPolicy, WebIQAsyncClient, WebIQError
@@ -44,11 +45,78 @@ async def test_auto_uses_sdk_auth_and_advanced_mode_without_truncating_evidence(
     ) as http:
         async with WebIQAsyncClient(api_key="synthetic-webiq-key", http_client=http) as client:
             tool = create_webiq_tool(client)
-            result = json.loads(await tool.invoke(arguments={"query": "A research question"}, skip_parsing=True))
+            parts = await tool.invoke(arguments={"query": "A research question"})
+            assert all(isinstance(part, Content) for part in parts)
+            result = json.loads(parts[0].text)
         assert not http.is_closed
     assert len(seen) == 1
     assert result["results"][0]["evidence"]["content"] == long_passage
-    assert result["results"][0]["citations"][0]["url"] == "https://example.com/source"
+    assert result["results"][0]["sources"] == ["https://example.com/source"]
+    assert "citations" not in result["results"][0]
+    assert parts[0].annotations[0]["url"] == "https://example.com/source"
+
+
+async def test_native_annotations_preserve_result_associations_without_serializing_ui_metadata():
+    response = {
+        "results": [
+            {
+                "evidence": {"type": "text", "content": "First result evidence."},
+                "citations": [
+                    {
+                        "url": "https://example.com/shared",
+                        "title": "UI_ONLY_FIRST_TITLE",
+                        "siteIcon": "https://example.com/ui-only-icon.png",
+                        "crawledAt": "2026-12-10T00:00:00Z",
+                    }
+                ],
+            },
+            {
+                "evidence": {"type": "text", "content": "Different evidence from the same source."},
+                "citations": [{"url": "https://example.com/shared", "title": "UI_ONLY_SECOND_TITLE"}],
+            },
+        ]
+    }
+    async with (
+        httpx.AsyncClient(
+            base_url="https://api.microsoft.ai/v3",
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, json=response)),
+        ) as http,
+        WebIQAsyncClient(api_key="synthetic-key", http_client=http) as client,
+    ):
+        parts = await create_webiq_tool(client).invoke(arguments={"query": "Synthetic question"})
+    assert len(parts) == 1
+    content = parts[0]
+    assert isinstance(content, Content)
+    assert content.type == "text"
+    payload = json.loads(content.text)
+    assert len(payload["results"]) == 2
+    assert all(result["sources"] == ["https://example.com/shared"] for result in payload["results"])
+    assert [a["title"] for a in content.annotations] == ["UI_ONLY_FIRST_TITLE", "UI_ONLY_SECOND_TITLE"]
+    assert [a["additional_properties"]["result_index"] for a in content.annotations] == [0, 1]
+    assert content.annotations[0]["additional_properties"]["siteIcon"] == "https://example.com/ui-only-icon.png"
+    assert "UI_ONLY" not in content.text
+    assert "ui-only-icon" not in content.text
+    assert "2026-12-10" not in content.text
+
+
+@pytest.mark.parametrize(
+    "response",
+    [{"results": []}, {"results": [{"evidence": {"type": "text", "content": "No cited source."}}]}],
+)
+async def test_empty_or_uncited_results_remain_explicit_without_fabricated_annotations(response):
+    async with (
+        httpx.AsyncClient(
+            base_url="https://api.microsoft.ai/v3",
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, json=response)),
+        ) as http,
+        WebIQAsyncClient(api_key="synthetic-key", http_client=http) as client,
+    ):
+        parts = await create_webiq_tool(client).invoke(arguments={"query": "Synthetic question"})
+    assert isinstance(parts[0], Content)
+    assert not parts[0].annotations
+    payload = json.loads(parts[0].text)
+    assert len(payload["results"]) == len(response["results"])
+    assert all(not result["sources"] for result in payload["results"])
 
 
 async def test_followup_throttling_preserves_prior_result_and_blocks_queued_requests(capsys):
@@ -66,18 +134,18 @@ async def test_followup_throttling_preserves_prior_result_and_blocks_queued_requ
         WebIQAsyncClient(api_key="synthetic-key", http_client=http, retry=RetryPolicy(max_retries=0)) as client,
     ):
         tool = create_webiq_tool(client)
-        earlier = json.loads(await tool.invoke(arguments={"query": "First query"}, skip_parsing=True))
+        earlier = json.loads((await tool.invoke(arguments={"query": "First query"}))[0].text)
         results = await asyncio.gather(
             tool.invoke(arguments={"query": "Follow-up query"}, skip_parsing=True),
             tool.invoke(arguments={"query": "Queued query"}, skip_parsing=True),
         )
-    failed, stopped = [json.loads(result) for result in results]
+    failed, stopped = [json.loads(result[0].text) for result in results]
     assert len(seen) == 2
     assert earlier["results"][0]["evidence"]["content"] == "Synthetic evidence."
     assert failed["status"] == "retrieval_unavailable"
     assert failed["retry_after"] == 30
     assert stopped["status"] == "retrieval_stopped"
-    assert "unsafe-service-diagnostics" not in "".join(results)
+    assert "unsafe-service-diagnostics" not in "".join(result[0].text for result in results)
     output = capsys.readouterr()
     assert not output.out
     assert "Coverage may be incomplete" in output.err
@@ -100,8 +168,8 @@ async def test_transient_failure_stops_further_requests_without_inventing_eviden
         WebIQAsyncClient(api_key="synthetic-key", http_client=http, retry=RetryPolicy(max_retries=0)) as client,
     ):
         tool = create_webiq_tool(client)
-        failed = await tool.invoke(arguments={"query": "First query"}, skip_parsing=True)
-        stopped = await tool.invoke(arguments={"query": "Second query"}, skip_parsing=True)
+        failed = (await tool.invoke(arguments={"query": "First query"}))[0].text
+        stopped = (await tool.invoke(arguments={"query": "Second query"}))[0].text
     assert calls == 1
     assert json.loads(failed)["status"] == "retrieval_unavailable"
     assert "results" not in json.loads(failed)
@@ -164,7 +232,7 @@ async def test_webiq_entra_uses_its_own_scope_app_selection_and_caller_owned_cre
                 await tool.invoke(arguments={"query": "Synthetic question"}, skip_parsing=True)
             assert "unsafe-token-diagnostics" not in str(caught.value)
         else:
-            result = json.loads(await tool.invoke(arguments={"query": "Synthetic question"}, skip_parsing=True))
+            result = json.loads((await tool.invoke(arguments={"query": "Synthetic question"}))[0].text)
             assert result["results"]
     assert scopes == [("https://api.microsoft.ai/.default",)]
     assert len(seen) == (0 if token_failure else 1)

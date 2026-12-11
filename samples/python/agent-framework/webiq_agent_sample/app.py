@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""Run an Azure OpenAI agent with a native Web IQ Auto tool."""
+"""Run a Microsoft Foundry-backed MAF agent with a native Web IQ Auto tool."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from agent_framework import (
     SupportsChatGetResponse,
 )
 from agent_framework.exceptions import AgentFrameworkException
-from agent_framework.openai import OpenAIChatClient
+from agent_framework.foundry import FoundryChatClient
 from azure.core.exceptions import AzureError
 from azure.identity import CredentialUnavailableError
 from azure.identity.aio import AzureCliCredential, CertificateCredential
@@ -68,12 +68,8 @@ def _auth(environ: Mapping[str, str], name: str, default: str) -> str:
     return value
 
 
-def _azure_endpoint(environ: Mapping[str, str]) -> str:
-    if environ.get("AZURE_OPENAI_BASE_URL"):
-        raise ConfigurationError(
-            "Unset AZURE_OPENAI_BASE_URL; this sample uses AZURE_OPENAI_ENDPOINT, not both Azure routing settings."
-        )
-    endpoint = _required(environ, "AZURE_OPENAI_ENDPOINT")
+def _foundry_endpoint(environ: Mapping[str, str]) -> str:
+    endpoint = _required(environ, "FOUNDRY_PROJECT_ENDPOINT")
     try:
         parsed = urlsplit(endpoint)
         valid = (
@@ -81,7 +77,7 @@ def _azure_endpoint(environ: Mapping[str, str]) -> str:
             and bool(parsed.hostname)
             and parsed.username is None
             and parsed.password is None
-            and parsed.path in {"", "/"}
+            and re.fullmatch(r"/api/projects/[^/\s]+/?", parsed.path) is not None
             and not parsed.query
             and not parsed.fragment
             and parsed.port in {None, 443}
@@ -90,7 +86,8 @@ def _azure_endpoint(environ: Mapping[str, str]) -> str:
         valid = False
     if not valid:
         raise ConfigurationError(
-            "AZURE_OPENAI_ENDPOINT must be an HTTPS resource origin, without credentials, paths, or query parameters."
+            "FOUNDRY_PROJECT_ENDPOINT must be an HTTPS project URL ending in /api/projects/<project>, "
+            "without credentials or query parameters."
         )
     return endpoint.rstrip("/")
 
@@ -128,7 +125,7 @@ async def _run_agent(chat_client: SupportsChatGetResponse[ChatOptions], webiq: W
 
 
 async def run_live(prompt: str, environ: Mapping[str, str] | None = None) -> str:
-    """Make billable Azure OpenAI and Web IQ requests using explicit configuration.
+    """Make billable Foundry model and Web IQ requests using explicit configuration.
 
     Args:
         prompt: One research question for the agent.
@@ -138,16 +135,14 @@ async def run_live(prompt: str, environ: Mapping[str, str] | None = None) -> str
         The final model-authored answer, with source citations when available.
     """
     env = os.environ if environ is None else environ
-    endpoint = _azure_endpoint(env)
-    model = _required(env, "AZURE_OPENAI_MODEL")
-    azure_auth = _auth(env, "AZURE_OPENAI_AUTH", "entra")
+    endpoint = _foundry_endpoint(env)
+    model = _required(env, "FOUNDRY_MODEL")
     webiq_auth = _auth(env, "WEBIQ_AUTH", "api-key")
-    azure_key = _required(env, "AZURE_OPENAI_API_KEY") if azure_auth == "api-key" else None
     webiq_key = _required(env, "WEBIQ_API_KEY") if webiq_auth == "api-key" else None
 
     async with asyncio.timeout(120), AsyncExitStack() as stack:
         webiq_credential = await stack.enter_async_context(_webiq_certificate(env)) if webiq_auth == "entra" else None
-        azure_credential = await stack.enter_async_context(AzureCliCredential()) if azure_auth == "entra" else None
+        model_credential = await stack.enter_async_context(AzureCliCredential())
         webiq = await stack.enter_async_context(
             WebIQAsyncClient(
                 api_key=webiq_key,
@@ -158,11 +153,10 @@ async def run_live(prompt: str, environ: Mapping[str, str] | None = None) -> str
             )
         )
         chat_client = await stack.enter_async_context(
-            OpenAIChatClient(
+            FoundryChatClient(
                 model=model,
-                azure_endpoint=endpoint,
-                api_key=azure_key,
-                credential=azure_credential,
+                project_endpoint=endpoint,
+                credential=model_credential,
                 function_invocation_configuration={"max_iterations": 4, "max_function_calls": 4},
             )
         )
@@ -180,16 +174,22 @@ class OfflineChatClient(FunctionInvocationLayer[ChatOptions], BaseChatClient[Cha
         await self._validate_options(options)
         for message in messages:
             for content in message.contents:
-                if content.type == "function_result" and isinstance(content.result, str):
-                    payload = json.loads(content.result)
+                if content.type == "function_result" and content.items:
+                    part = next((part for part in content.items if part.type == "text" and part.text), None)
+                    if part is None or part.text is None or not part.annotations:
+                        raise AssertionError("The offline tool result must carry text and citation annotations.")
+                    payload = json.loads(part.text)
                     result = payload["results"][0]
-                    citation = result["citations"][0]
+                    citation = part.annotations[0]
+                    url = citation.get("url")
+                    if not url:
+                        raise AssertionError("The offline citation must carry a source URL.")
                     return ChatResponse(
                         messages=Message(
                             "assistant",
                             [
                                 f"{result['evidence']['content']} "
-                                f"[{citation['title']}]({citation['url']})\n\n"
+                                f"[{citation.get('title', 'Synthetic source')}]({url})\n\n"
                                 "Offline demonstration only; no live information was retrieved."
                             ],
                         )
@@ -279,10 +279,10 @@ def _failure_message(error: Exception, *, diagnostics: bool = False) -> str:
     if status_error is not None:
         details += f"; HTTP {status_error.status_code}"
         known_codes = {
-            "DeploymentNotFound": "The Azure deployment was not found on this resource.",
-            "model_not_found": "The configured Azure deployment was not found.",
+            "DeploymentNotFound": "The Foundry deployment was not found in this project.",
+            "model_not_found": "The configured Foundry deployment was not found.",
             "OperationNotSupported": "The deployment does not support the requested Responses operation.",
-            "invalid_function_parameters": "Azure OpenAI rejected a function tool's JSON schema.",
+            "invalid_function_parameters": "Foundry rejected a function tool's JSON schema.",
             "insufficient_quota": "The deployment has insufficient quota.",
         }
         code = status_error.code
@@ -291,24 +291,26 @@ def _failure_message(error: Exception, *, diagnostics: bool = False) -> str:
             hint = known_codes[code]
         else:
             hint = {
-                400: "Azure OpenAI rejected the request. Check Responses/tool support and the API version.",
-                401: "Azure OpenAI authentication failed. Check token tenant, inference role, or resource API key.",
-                403: "Azure OpenAI access was denied. Check inference permissions and resource network restrictions.",
-                404: "Check AZURE_OPENAI_ENDPOINT and the exact Azure deployment name in AZURE_OPENAI_MODEL.",
-                429: "Azure OpenAI throttled the request. Check deployment quota and retry guidance before retrying.",
-            }.get(status_error.status_code, "Check Azure OpenAI service availability and the configured API version.")
+                400: "Foundry rejected the request. Check Responses/tool support and the API version.",
+                401: "Foundry authentication failed. Check the Azure CLI tenant and project/model access.",
+                403: "Foundry access was denied. Check project permissions and resource network restrictions.",
+                404: "Check FOUNDRY_PROJECT_ENDPOINT and the exact deployment name in FOUNDRY_MODEL.",
+                429: "Foundry throttled the request. Check deployment quota and retry guidance before retrying.",
+            }.get(status_error.status_code, "Check Foundry service availability and the configured API version.")
         if status_error.status_code == 404:
-            hint += " Use the name deployed on this Azure resource, not a Copilot model ID."
+            hint += " Use the name deployed in this Foundry project, not a Copilot model ID."
     elif any(isinstance(cause, CredentialUnavailableError) for cause in chain):
-        hint = "Azure CLI authentication is unavailable. Sign in with az login or select AZURE_OPENAI_AUTH=api-key."
+        hint = "Azure CLI authentication is unavailable. Sign in with az login for your Foundry project's tenant."
     elif any(isinstance(cause, APITimeoutError) for cause in chain):
-        hint = "The Azure OpenAI request timed out. Check resource availability and network access."
+        hint = "The Foundry model request timed out. Check project availability and network access."
     elif any(isinstance(cause, APIConnectionError) for cause in chain):
-        hint = "Cannot connect to Azure OpenAI. Check the endpoint, proxy, trusted CA certificates, and network access."
+        hint = (
+            "Cannot connect to Foundry. Check the project endpoint, proxy, trusted CA certificates, and network access."
+        )
     else:
         hint = "Check service endpoints, deployment, credentials, and access grants."
     detail = _validation_detail(status_error) if diagnostics and status_error is not None else None
-    validation = f" Azure validation: {detail}" if detail else ""
+    validation = f" Foundry validation: {detail}" if detail else ""
     return f"Agent request failed ({details}). {hint}{validation} No automatic application retry was attempted."
 
 
@@ -317,11 +319,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--offline", action="store_true", help="Run the offline demonstration (default).")
-    mode.add_argument("--live", action="store_true", help="Make billable Azure OpenAI and Web IQ requests.")
+    mode.add_argument("--live", action="store_true", help="Make billable Foundry model and Web IQ requests.")
     parser.add_argument(
         "--diagnostics",
         action="store_true",
-        help="Include the credential-redacted Azure validation message when a model request fails.",
+        help="Include the credential-redacted Foundry validation message when a model request fails.",
     )
     parser.add_argument("prompt", nargs="?", default=DEFAULT_PROMPT, help="One research question.")
     args = parser.parse_args(argv)
@@ -331,7 +333,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.live:
             load_dotenv(dotenv_path=Path.cwd() / ".env", override=False)
             print(
-                "Live mode: Azure OpenAI and Web IQ requests may be billable. "
+                "Live mode: Foundry model and Web IQ requests may be billable. "
                 "Use only public questions you are authorized to send.",
                 file=sys.stderr,
             )

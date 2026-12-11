@@ -7,7 +7,8 @@ requires-python = ">=3.11"
 license-files = ["LICENSE"]
 dependencies = [
     "agent-framework-core>=1.27.0,<2",
-    "agent-framework-openai>=1.18.2,<2",
+    "agent-framework-foundry>=2.0.0,<3",
+    "openai>=3,<4",
     "webiq[entra]>=1.2.1,<2",
     "httpx>=0.28.1,<1",
     "pydantic>=2.12,<3",

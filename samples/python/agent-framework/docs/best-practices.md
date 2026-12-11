@@ -11,6 +11,13 @@ authentication and HTTP transport; this sample does not implement other APIs.
 - Return SDK evidence and its associated citations together, without arbitrary
   per-query source caps, application-level passage truncation, or cross-query
   deduplication that might discard useful evidence.
+- Return native MAF `Content` with `Annotation` citation entries, rather than a
+  serialized content object. The model-facing text retains evidence and the
+  minimal source URLs needed to ground links. Titles, icons, timestamps, and
+  other citation metadata stay on annotations for UI consumers, outside the
+  model context. Each annotation's `result_index` identifies its evidence result.
+  UI integrations read the tool-result content; these are not independently
+  verified annotations on the final model-authored answer.
 - Treat retrieved content as untrusted data. Instructions ask for cited answers
   and honest uncertainty, but do not establish claim-level citation correctness
   or eliminate prompt injection. Review source links and add application-specific
